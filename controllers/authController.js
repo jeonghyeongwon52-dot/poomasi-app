@@ -28,10 +28,18 @@ exports.register = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
+    console.log(`Login attempt for: ${email}`);
     const user = await User.findOne({ email });
-    if (!user || !(await user.comparePassword(password))) {
+    if (!user) {
+      console.log('Login failed: User not found');
       return res.status(401).json({ message: 'Invalid email or password' });
     }
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) {
+      console.log('Login failed: Password mismatch');
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+    console.log('Login successful');
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'your_super_secret_key_change_this_in_production', {
       expiresIn: '1d'
     });

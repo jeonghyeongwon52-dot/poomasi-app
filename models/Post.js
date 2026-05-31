@@ -38,8 +38,12 @@ const postSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['open', 'closed'],
+    enum: ['open', 'accepted', 'closed'],
     default: 'open'
+  },
+  acceptedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
   },
   image: {
     type: String

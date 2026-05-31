@@ -33,6 +33,9 @@ exports.createReview = async (req, res) => {
       await user.save();
     }
 
+    // Finally delete the post after review is submitted as requested
+    await Post.findByIdAndDelete(postId);
+
     res.status(201).json(review);
   } catch (err) {
     res.status(500).json({ message: err.message });

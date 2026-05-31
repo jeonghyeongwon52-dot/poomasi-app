@@ -10,6 +10,10 @@ const chatSchema = new mongoose.Schema({
     ref: 'Post',
     required: true
   },
+  leftBy: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   createdAt: {
     type: Date,
     default: Date.now

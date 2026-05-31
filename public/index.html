@@ -286,15 +286,17 @@
     </div>
 
     <!-- Chat View -->
-    <div id="chat-view" class="view hidden">
+    <div id="chat-window-view" class="view hidden">
         <div class="card" id="chat-window" style="max-width: 800px; margin: 0 auto; padding: 0;">
             <div style="padding: 15px 25px; border-bottom: 1px solid var(--gray-200); display: flex; justify-content: space-between; align-items: center;">
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <h3 id="chat-with" style="margin: 0;">채팅</h3>
                     <span id="target-temp" class="temp-badge"></span>
                 </div>
-                <div style="display: flex; gap: 10px;">
-                    <button id="review-btn" class="btn btn-primary btn-sm hidden" onclick="showReviewModal()">리뷰 쓰기</button>
+                <div id="chat-actions" style="display: flex; gap: 10px;">
+                    <button id="accept-btn" class="btn btn-primary btn-sm hidden" onclick="acceptProposal()">제안 수락</button>
+                    <button id="complete-btn" class="btn btn-primary btn-sm hidden" onclick="completeProposal()">도움 완료</button>
+                    <button id="review-btn" class="btn btn-secondary btn-sm hidden" style="background:var(--secondary); color:white;" onclick="showReviewModal()">리뷰 쓰기</button>
                     <button class="btn btn-outline btn-sm" onclick="showView('chat-list-view')">목록으로</button>
                 </div>
             </div>
@@ -343,7 +345,6 @@
     let myCoords = null; 
     let searchCoords = null; 
 
-    // 주소 기반 가짜 좌표 생성 (API 검색 실패 대비)
     function fallbackGeocode(address) {
         let hash = 0;
         for (let i = 0; i < address.length; i++) hash = address.charCodeAt(i) + ((hash << 5) - hash);
@@ -352,14 +353,12 @@
         return { lat: 37.5665 + latOffset, lng: 126.9780 + lngOffset };
     }
 
-    // 주소 검색 (Leaflet/Nominatim 기반 - 설정 불필요)
     async function searchAddress(targetId) {
         new daum.Postcode({
             oncomplete: async function(data) {
                 const addr = data.address;
                 document.getElementById(targetId).value = addr;
                 try {
-                    // 공개 API 사용
                     const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(addr)}`);
                     const results = await response.json();
                     if (results && results.length > 0) {
@@ -570,10 +569,10 @@
         try {
             const res = await fetch('/api/posts', { method: 'POST', headers: { 'Authorization': `Bearer ${currentToken}` }, body: formData });
             if (res.ok) { alert('등록되었습니다!'); showView('post-list-view'); }
+            else { const d = await res.json(); alert(d.message || '등록 실패'); }
         } catch (err) { alert('등록 실패'); }
     }
 
-    // Chat
     async function loadChatList() {
         const container = document.getElementById('chat-list-container');
         try {
@@ -582,13 +581,17 @@
             if (chats.length === 0) { container.innerHTML = '<p style="text-align:center; padding:40px;">대화 중인 이웃이 없습니다.</p>'; return; }
             container.innerHTML = chats.map(c => {
                 const other = c.participants.find(p => p._id !== currentUser.id);
+                const hasLeft = c.leftBy && c.leftBy.some(id => (id._id || id) === other._id);
                 return `
-                    <div class="post-card" style="padding:15px; display:flex; justify-content:space-between; align-items:center;" onclick="openChat('${c._id}', '${other.name}', '${c.postId?._id}')">
-                        <div>
-                            <div style="font-weight:700;">${other.name}님</div>
+                    <div class="post-card" style="padding:15px; display:flex; justify-content:space-between; align-items:center;">
+                        <div onclick="openChat('${c._id}', '${other.name}', '${c.postId?._id}')" style="flex: 1; cursor: pointer;">
+                            <div style="font-weight:700;">${other.name}님 ${hasLeft ? '<span style="color:var(--danger); font-size:0.8rem;">(나감)</span>' : ''}</div>
                             <div style="font-size:0.85rem; color:var(--gray-600);">${c.postId?.title || '관련 게시글 없음'}</div>
                         </div>
-                        <button class="btn btn-primary btn-sm">대화하기</button>
+                        <div style="display:flex; gap:10px;">
+                            <button class="btn btn-primary btn-sm" onclick="openChat('${c._id}', '${other.name}', '${c.postId?._id}')">대화하기</button>
+                            <button class="btn btn-outline btn-sm" style="border-color:var(--danger); color:var(--danger);" onclick="leaveChatById('${c._id}')">삭제</button>
+                        </div>
                     </div>
                 `;
             }).join('');
@@ -597,11 +600,24 @@
 
     async function openChat(chatId, otherName, postId) {
         currentChatId = chatId; currentOtherUserId = null; currentPostId = postId;
-        document.getElementById('chat-with').innerText = `${otherName}님`;
-        document.getElementById('review-btn').classList.remove('hidden');
+        
+        // UI Reset
+        document.getElementById('accept-btn').classList.add('hidden');
+        document.getElementById('complete-btn').classList.add('hidden');
+        document.getElementById('review-btn').classList.add('hidden');
+
         const msgArea = document.getElementById('message-area');
         msgArea.innerHTML = '<div style="text-align:center; padding:20px; color:var(--gray-600);">대화 내용을 불러오는 중...</div>';
         try {
+            const chatListRes = await fetch('/api/chats/my-chats', { headers: { 'Authorization': `Bearer ${currentToken}` } });
+            const chats = await chatListRes.json();
+            const currentChat = chats.find(c => c._id === chatId);
+            const other = currentChat.participants.find(p => (p._id || p) !== currentUser.id);
+            currentOtherUserId = other._id || other;
+            const hasLeft = currentChat.leftBy && currentChat.leftBy.some(id => (id._id || id) === currentOtherUserId);
+
+            document.getElementById('chat-with').innerText = `${otherName}님${hasLeft ? ' (나감)' : ''}`;
+
             const res = await fetch(`/api/chats/${chatId}/messages`, { headers: { 'Authorization': `Bearer ${currentToken}` } });
             const msgs = await res.json();
             msgArea.innerHTML = msgs.map(m => {
@@ -613,17 +629,96 @@
                     </div>
                 `;
             }).join('');
+            
+            if (hasLeft) {
+                msgArea.innerHTML += `<div style="text-align:center; padding:10px; color:var(--danger); font-size:0.9rem;">상대방이 대화방에서 나갔습니다.</div>`;
+            }
+
             if (socket) socket.emit('joinRoom', chatId);
-            showView('chat-view');
+            showView('chat-window-view');
             msgArea.scrollTop = msgArea.scrollHeight;
             
-            // Get other user's ID for review
-            const chatRes = await fetch('/api/chats/my-chats', { headers: { 'Authorization': `Bearer ${currentToken}` } });
-            const chats = await chatRes.json();
-            const currentChat = chats.find(c => c._id === chatId);
-            const other = currentChat.participants.find(p => (p._id || p) !== currentUser.id);
-            currentOtherUserId = other._id || other;
+            if (postId) {
+                const postRes = await fetch(`/api/posts/${postId}`);
+                if (postRes.ok) {
+                    const post = await postRes.json();
+                    const isAuthor = post.author._id === currentUser.id;
+                    if (isAuthor) {
+                        if (post.status === 'open') document.getElementById('accept-btn').classList.remove('hidden');
+                        else if (post.status === 'accepted') document.getElementById('complete-btn').classList.remove('hidden');
+                    }
+                    if (post.status === 'closed') document.getElementById('review-btn').classList.remove('hidden');
+                }
+            }
         } catch (err) { alert('오류 발생'); }
+    }
+
+    async function leaveChatById(chatId) {
+        if (!confirm('정말 이 대화방을 삭제하시겠습니까? 나에게서만 삭제되며 대화 내용이 사라집니다.')) return;
+        try {
+            const res = await fetch(`/api/chats/${chatId}/leave`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${currentToken}` }
+            });
+            if (res.ok) {
+                alert('대화방을 나갔습니다.');
+                showView('chat-list-view');
+            } else { alert('오류가 발생했습니다.'); }
+        } catch (err) { alert('삭제 실패'); }
+    }
+
+    async function acceptProposal() {
+        if (!confirm(`${document.getElementById('chat-with').innerText}의 제안을 수락하시겠습니까?`)) return;
+        try {
+            const res = await fetch(`/api/posts/${currentPostId}/accept`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${currentToken}` },
+                body: JSON.stringify({ helperId: currentOtherUserId })
+            });
+            if (res.ok) {
+                alert('제안을 수락했습니다. 도움을 기다려주세요!');
+                openChat(currentChatId, document.getElementById('chat-with').innerText.split('님')[0], currentPostId);
+            }
+        } catch (err) { alert('수락 실패'); }
+    }
+
+    async function completeProposal() {
+        if (!confirm('도움이 완료되었나요? 완료 시 리뷰를 작성할 수 있습니다.')) return;
+        try {
+            const res = await fetch(`/api/posts/${currentPostId}/complete`, {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${currentToken}` }
+            });
+            if (res.ok) {
+                alert('완료 처리되었습니다. 이웃에게 리뷰를 남겨주세요!');
+                openChat(currentChatId, document.getElementById('chat-with').innerText.split('님')[0], currentPostId);
+            }
+        } catch (err) { alert('완료 처리 실패'); }
+    }
+
+    function showReviewModal() {
+        document.getElementById('review-modal').classList.remove('hidden');
+    }
+
+    function closeReviewModal() {
+        document.getElementById('review-modal').classList.add('hidden');
+    }
+
+    async function submitReview() {
+        const rating = document.getElementById('review-rating').value;
+        const comment = document.getElementById('review-comment').value;
+        try {
+            const res = await fetch('/api/reviews', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${currentToken}` },
+                body: JSON.stringify({ revieweeId: currentOtherUserId, postId: currentPostId, rating: parseInt(rating), comment: comment })
+            });
+            if (res.ok) {
+                alert('리뷰가 등록되었습니다!');
+                closeReviewModal();
+                showView('chat-list-view');
+            } else { const data = await res.json(); alert(data.message); }
+        } catch (err) { alert('리뷰 등록 실패'); }
     }
 
     async function startChat(authorId, authorName, postId) {
@@ -644,12 +739,7 @@
         const input = document.getElementById('chat-input');
         if (!input.value || !currentChatId) return;
         if (socket) {
-            socket.emit('sendMessage', { 
-                chatId: currentChatId, 
-                senderId: currentUser.id, 
-                senderName: currentUser.name,
-                content: input.value 
-            });
+            socket.emit('sendMessage', { chatId: currentChatId, senderId: currentUser.id, senderName: currentUser.name, content: input.value });
             input.value = '';
         }
     }
@@ -663,17 +753,13 @@
                 const isMine = data.sender === currentUser.id;
                 const wrapper = document.createElement('div');
                 wrapper.className = `msg-wrapper ${isMine ? 'sent' : 'received'}`;
-                wrapper.innerHTML = `
-                    ${!isMine ? `<div class="msg-sender">${data.senderName || '상대방'}</div>` : ''}
-                    <div class="message ${isMine ? 'sent' : 'received'}">${data.content}</div>
-                `;
+                wrapper.innerHTML = `${!isMine ? `<div class="msg-sender">${data.senderName || '상대방'}</div>` : ''}<div class="message ${isMine ? 'sent' : 'received'}">${data.content}</div>`;
                 area.appendChild(wrapper);
                 area.scrollTop = area.scrollHeight;
             }
         });
     }
 
-    // Init
     updateUI(); showView('post-list-view');
     if (currentToken) initSocket();
 </script>

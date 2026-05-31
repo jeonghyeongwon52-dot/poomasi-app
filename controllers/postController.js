@@ -19,6 +19,7 @@ exports.createPost = async (req, res) => {
     await post.save();
     res.status(201).json(post);
   } catch (err) {
+    console.error('Post creation error:', err);
     res.status(500).json({ message: err.message });
   }
 };
@@ -26,7 +27,7 @@ exports.createPost = async (req, res) => {
 exports.getPosts = async (req, res) => {
   try {
     const { category, lat, lng, maxDistance } = req.query; // maxDistance in km
-    const query = {};
+    const query = { status: 'open' };
     if (category) query.category = category;
     
     if (lat && lng) {
@@ -72,6 +73,39 @@ exports.updatePost = async (req, res) => {
     }
     const updatedPost = await Post.findByIdAndUpdate(req.params.id, req.body, { new: true });
     res.json(updatedPost);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.acceptProposal = async (req, res) => {
+  try {
+    const post = await Post.findById(req.params.id);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+    if (post.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Only author can accept proposal' });
+    }
+    const { helperId } = req.body;
+    post.status = 'accepted';
+    post.acceptedBy = helperId;
+    await post.save();
+    res.json(post);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.completePost = async (req, res) => {
+  try {
+    const post = await Post.findById(req.params.id);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+    if (post.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Only author can complete post' });
+    }
+    post.status = 'closed';
+    await post.save();
+    
+    res.json({ message: 'Post completed. You can now leave a review.' });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
